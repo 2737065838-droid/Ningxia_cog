@@ -1,0 +1,487 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>城市规划与土地利用变化监测平台</title>
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+    <script src="https://cdn.jsdelivr.net/npm/echarts@5.4.3/dist/echarts.min.js"></script>
+    <style>
+        :root {
+            --bg-color: #0b0e14;
+            --card-bg: rgba(20, 26, 35, 0.85);
+            --border-color: #1e293b;
+            --accent-blue: #3b82f6;
+            --accent-red: #ef4444;
+            --accent-green: #10b981;
+            --accent-purple: #8b5cf6;
+            --text-main: #f8fafc;
+            --text-dim: #94a3b8;
+        }
+        body, html { 
+            margin: 0; padding: 0; height: 100%; 
+            background-color: var(--bg-color);
+            color: var(--text-main);
+            font-family: "Microsoft YaHei", sans-serif;
+            overflow: hidden;
+            user-select: none;
+        }
+        header {
+            height: 60px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            background: linear-gradient(to bottom, #1e293b, var(--bg-color));
+            font-size: 22px;
+            font-weight: bold;
+            letter-spacing: 2px;
+            border-bottom: 1px solid var(--border-color);
+        }
+        #app-container {
+            display: grid;
+            grid-template-columns: 340px 1fr 8px 340px;
+            gap: 0;
+            height: calc(100% - 60px);
+            padding: 15px;
+            box-sizing: border-box;
+        }
+        .panel {
+            display: flex;
+            flex-direction: column;
+            gap: 15px;
+            overflow-y: auto;
+            padding: 5px;
+        }
+        .panel::-webkit-scrollbar { width: 4px; }
+        .panel::-webkit-scrollbar-thumb { background: var(--border-color); border-radius: 4px; }
+
+        #resizer {
+            width: 8px;
+            cursor: col-resize;
+            background: transparent;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            transition: background 0.2s;
+        }
+        #resizer:hover, .resizing #resizer {
+            background: var(--accent-blue);
+        }
+        #resizer::after {
+            content: "||";
+            color: var(--border-color);
+            font-size: 10px;
+        }
+
+        .card {
+            background: var(--card-bg);
+            border: 1px solid var(--border-color);
+            border-radius: 8px;
+            padding: 15px;
+            box-shadow: 0 4px 12px rgba(0,0,0,0.5);
+            flex-shrink: 0;
+        }
+        .card-title {
+            font-size: 14px;
+            color: var(--accent-blue);
+            margin-bottom: 12px;
+            display: flex;
+            align-items: center;
+            gap: 8px;
+        }
+        #map-container {
+            border-radius: 8px;
+            border: 1px solid var(--border-color);
+            position: relative;
+            overflow: hidden;
+            height: 100%;
+            margin: 0 5px;
+        }
+        .data-grid {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 10px;
+        }
+        .data-item {
+            background: rgba(255,255,255,0.05);
+            padding: 10px;
+            border-radius: 4px;
+        }
+        .data-item.full-width {
+            grid-column: span 2;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+        }
+        .label { font-size: 12px; color: var(--text-dim); }
+        .value { font-size: 16px; font-weight: bold; color: var(--text-main); margin-top: 5px; }
+        
+        .status-box {
+            margin-top: 10px;
+            padding: 12px;
+            border-radius: 4px;
+            font-size: 13px;
+            line-height: 1.6;
+            background: rgba(59, 130, 246, 0.1);
+            border-left: 4px solid var(--accent-blue);
+        }
+        .warning { background: rgba(239, 68, 68, 0.1); border-left-color: var(--accent-red); }
+        .policy { background: rgba(139, 92, 246, 0.1); border-left-color: var(--accent-purple); }
+        
+        #heatmap-chart { width: 100%; height: 350px; }
+        #trend-chart { width: 100%; height: 260px; }
+
+        .info.legend {
+            background: var(--card-bg);
+            padding: 12px;
+            border: 1px solid var(--border-color);
+            border-radius: 6px;
+            color: var(--text-main);
+            font-size: 12px;
+            line-height: 1.8;
+            box-shadow: 0 2px 8px rgba(0,0,0,0.6);
+        }
+        .legend-section { margin-bottom: 12px; }
+        .legend-section:last-child { margin-bottom: 0; }
+        .legend-title {
+            font-weight: bold;
+            color: var(--text-main);
+            margin-bottom: 6px;
+            border-bottom: 1px solid var(--border-color);
+            padding-bottom: 3px;
+        }
+        .legend-color {
+            display: inline-block;
+            width: 14px;
+            height: 14px;
+            margin-right: 8px;
+            vertical-align: -2px;
+            border-radius: 2px;
+            border: 1px solid rgba(255,255,255,0.2);
+        }
+    </style>
+</head>
+<body>
+    <header>城市规划与土地利用变化监测平台</header>
+    <div id="app-container">
+        <div class="panel">
+            <div class="card">
+                <div class="card-title">📍 监测地块参数</div>
+                <h3 style="margin: 0 0 15px 0; font-size: 16px;">石嘴山市土地利用变化监测</h3>
+                <div class="data-grid">
+                    <div class="data-item full-width">
+                        <div class="label">行政区划</div>
+                        <div class="value" style="font-size: 14px;">石嘴山市 大武口区 星海镇及周边</div>
+                    </div>
+                    <div class="data-item"><div class="label">基准期 (2023)</div><div class="value">耕地 / 林地为主</div></div>
+                    <div class="data-item"><div class="label">监测期 (2025)</div><div class="value" style="color:var(--accent-red)">建设用地增加 / 林水耕动态</div></div>
+                    <div class="data-item"><div class="label">总变化面积</div><div class="value">156.2亩</div></div>
+                    <div class="data-item"><div class="label">AI 综合置信度</div><div class="value">92.5~98.8%</div></div>
+                </div>
+            </div>
+            
+            <div class="card">
+                <div class="card-title">🤖 AI预警与政策评估</div>
+                <div class="status-box warning">
+                    <strong>🚨 多重违规与流转预警</strong><br>检测到4处显著变化：其中1处存在非农化建设迹象（大面积硬化），1处存在毁林开荒嫌疑，另2处为正常农林水流转。
+                </div>
+                <div class="status-box policy">
+                    <strong>📖 政策依据</strong><br>违反《土地管理法》及退耕还林政策：严禁违法占用耕地建房，严禁擅自砍伐林地进行开荒。
+                </div>
+                <div class="status-box">
+                    <strong>📊 处置建议</strong><br>建议分批次派发工单：优先核查红色（建设违规）区域，黄色（毁林）区域移交林草局现场确权。
+                </div>
+            </div>
+        </div>
+        
+        <div id="map-container"></div>
+
+        <div id="resizer"></div>
+        
+        <div class="panel" id="right-panel">
+            <div class="card">
+                <div class="card-title">📊 区域统计</div>
+                <div class="data-grid">
+                    <div class="label">活跃变化带</div><div class="label" style="text-align:right;">主要预警类型</div>
+                    <div class="value">星海镇西南湖区带</div><div class="value" style="text-align:right; font-size: 14px; color:var(--accent-red)">耕地 ➔ 建设用地</div>
+                    <div class="label">森林覆盖率</div><div class="label" style="text-align:right;">耕地保有量</div>
+                    <div class="value" style="color:var(--accent-green)">32.4%</div><div class="value" style="text-align:right;">7.85万亩</div>
+                </div>
+            </div>
+            
+            <div class="card">
+                <div class="card-title">🔥 土地流转热力分布 (万亩)</div>
+                <div id="heatmap-chart"></div>
+            </div>
+
+            <div class="card">
+                <div class="card-title">📉 土地利用趋势 (万亩)</div>
+                <div id="trend-chart"></div>
+            </div>
+        </div>
+    </div>
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script>
+  // ========================
+// 1. 初始化地图
+// ========================
+const map = L.map('map-container').setView([39.05, 106.40], 12);
+
+const baseMap = L.tileLayer(
+  'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', 
+  { maxZoom: 18 }
+).addTo(map);
+
+// ========================
+// ⭐ 核心：统一数据地址
+// ========================
+const DATA_BASE = "http://localhost:5500/data/";
+
+// ========================
+// 2023 图层
+// ========================
+const layer2023 = L.tileLayer(
+  `http://127.0.0.1:8000/cog/tiles/WebMercatorQuad/{z}/{x}/{y}.png` +
+  `?url=${DATA_BASE}cog_2023.tif&rescale=0,6&colormap_name=viridis`,
+  { maxZoom: 18, opacity: 0.3 }
+);
+
+// ========================
+// 2025 图层
+// ========================
+const layer2025 = L.tileLayer(
+  `http://127.0.0.1:8000/cog/tiles/WebMercatorQuad/{z}/{x}/{y}.png` +
+  `?url=${DATA_BASE}cog_2025.tif&rescale=0,6&colormap_name=viridis`,
+  { maxZoom: 18, opacity: 0.3 }
+);
+
+// ========================
+// 变化图颜色
+// ========================
+const cmap = {
+  0: [0,0,0,0],
+  102: [0,255,0],
+  103: [144,238,144],
+  104: [0,0,255],
+  105: [255,0,0],
+  201: [255,255,0]
+};
+
+// ========================
+// 变化图层
+// ========================
+const changeUrl =
+  `http://127.0.0.1:8000/cog/tiles/WebMercatorQuad/{z}/{x}/{y}.png` +
+  `?url=${DATA_BASE}cog_change_2020_2025.tif` +
+  `&colormap=` + encodeURIComponent(JSON.stringify(cmap));
+
+const layerChange = L.tileLayer(changeUrl, { 
+  maxZoom: 18, 
+  opacity: 0.8 
+}).addTo(map);
+
+// ========================
+// 图层控制
+// ========================
+L.control.layers(
+  { "卫星底图": baseMap },
+  {
+    "2023年单期": layer2023,
+    "2025年单期": layer2025,
+    "变化区域": layerChange
+  },
+  { collapsed: false }
+).addTo(map);
+
+
+    // ================= 动态图例控件 =================
+    const legend = L.control({position: 'bottomright'});
+    legend.onAdd = function (map) {
+        const div = L.DomUtil.create('div', 'info legend');
+        div.innerHTML = `
+            <div class="legend-section">
+                <div class="legend-title">单期地类状态 (Viridis色带)</div>
+                <div><i class="legend-color" style="background: #440154"></i> 未利用地 / 空值 (0)</div>
+                <div><i class="legend-color" style="background: #414487"></i> 耕地 (1)</div>
+                <div><i class="legend-color" style="background: #2a788e"></i> 林地 (2)</div>
+                <div><i class="legend-color" style="background: #22a884"></i> 草地 (3)</div>
+                <div><i class="legend-color" style="background: #7ad151"></i> 水域 (4)</div>
+                <div><i class="legend-color" style="background: #fde725"></i> 建设用地 (5)</div>
+            </div>
+            <div class="legend-section" style="margin-bottom:0;">
+                <div class="legend-title">跨期变化状态 (2023 ➔ 2025)</div>
+                <div><i class="legend-color" style="background: rgb(0,255,0)"></i> 耕地 ➔ 林地</div>
+                <div><i class="legend-color" style="background: rgb(144,238,144)"></i> 耕地 ➔ 草地</div>
+                <div><i class="legend-color" style="background: rgb(0,0,255)"></i> 耕地 ➔ 水域</div>
+                <div><i class="legend-color" style="background: rgb(255,0,0)"></i> 耕地 ➔ 建设用地</div>
+                <div><i class="legend-color" style="background: rgb(255,255,0)"></i> 林地 ➔ 耕地</div>
+            </div>
+        `;
+        return div;
+    };
+    legend.addTo(map);
+
+    // 2. 初始化图表（矩阵和其他图表完全不动）
+    const heatChart = echarts.init(document.getElementById('heatmap-chart'), 'dark');
+    const trendChart = echarts.init(document.getElementById('trend-chart'), 'dark');
+
+    const landTypes = ['耕地', '林地', '草地', '水域', '建设用地', '未利用地'];
+
+    fetch('./data/shizuishan_land_transition.csv')
+    .then(res => res.text())
+    .then(csv => {
+        const lines = csv.split('\n').slice(1);
+        const heatData = [];
+        let maxVal = 0;
+
+        lines.forEach(line => {
+            if (!line.trim()) return;
+            const parts = line.split(',');
+            const area_km2 = parseFloat(parts[1]);
+            const transition = parseInt(parts[3]);
+            if (isNaN(area_km2) || isNaN(transition)) return;
+
+            const from = Math.floor(transition / 100); 
+            const to = transition % 100;
+
+            if (from >= 1 && from <= 6 && to >= 1 && to <= 6) {
+                const valueMu = Math.round(area_km2 * 1500);
+                const valueWan = valueMu / 10000; 
+                heatData.push([to - 1, from - 1, valueWan]);
+                if (valueWan > maxVal) maxVal = valueWan;
+            }
+        });
+
+        heatChart.setOption({
+            backgroundColor: 'transparent',
+            tooltip: { 
+                formatter: (p) => `${landTypes[p.value[1]]} ➔ ${landTypes[p.value[0]]}<br/>面积：<b>${p.value[2].toFixed(2)} 万亩</b>`
+            },
+            grid: { top: '30px', bottom: '60px', left: '60px', right: '20px' },
+            xAxis: { type: 'category', data: landTypes, axisLabel: { fontSize: 10, interval: 0 } },
+            yAxis: { type: 'category', data: landTypes, axisLabel: { fontSize: 10 } },
+            visualMap: { 
+                min: 0, 
+                max: maxVal, 
+                calculable: true, 
+                orient: 'horizontal', left: 'center', bottom: '0',
+                inRange: { color: ['#1e293b', '#3b82f6', '#ef4444'] }
+            },
+            series: [{ 
+                type: 'heatmap', 
+                data: heatData, 
+                label: { 
+                    show: true, 
+                    fontSize: 9,
+                    formatter: (p) => {
+                        const v = p.value[2];
+                        if (v < 0.01) return ''; 
+                        return v.toFixed(2);
+                    }
+                } 
+            }]
+        });
+    });
+
+fetch('./data/CLCD_2020_2025_area.csv')
+    .then(res => res.text())
+    .then(csv => {
+        const lines = csv.split('\n').map(l => l.trim()).filter(l => l !== '');
+        const headers = lines[0].split(',');
+        const yearIdx = headers.indexOf('year');
+        const classIdx = headers.indexOf('class');
+        const areaIdx = headers.indexOf('area');
+
+        const classMap = {
+            '1': { name: '耕地', color: '#f59e0b' },
+            '2': { name: '林地', color: '#10b981' },
+            '3': { name: '草地', color: '#22c55e' },
+            '4': { name: '水域', color: '#3b82f6' },
+            '5': { name: '建设用地', color: '#ef4444' }
+        };
+
+        let yearsSet = new Set();
+        let dataStructure = {};
+
+        lines.slice(1).forEach(line => {
+            const cols = line.split(',');
+            const year = cols[yearIdx];
+            const cls = cols[classIdx];
+            const areaValue = parseFloat(cols[areaIdx]);
+
+            if (!year || isNaN(areaValue) || !classMap[cls]) return;
+
+            // 单位换算：km2 ➔ 万亩 (1 km2 = 0.15 万亩)
+            const valueWanMu = areaValue * 0.15;
+
+            yearsSet.add(year);
+            if (!dataStructure[cls]) dataStructure[cls] = {};
+            dataStructure[cls][year] = (dataStructure[cls][year] || 0) + valueWanMu;
+        });
+
+        const sortedYears = Array.from(yearsSet).sort();
+        const series = Object.keys(dataStructure).map(cls => ({
+            name: classMap[cls].name,
+            type: 'line',
+            smooth: true,
+            symbol: 'circle',
+            symbolSize: 6,
+            data: sortedYears.map(y => (dataStructure[cls][y] || 0).toFixed(2)),
+            itemStyle: { color: classMap[cls].color }
+        }));
+
+        trendChart.setOption({
+            backgroundColor: 'transparent',
+            tooltip: { trigger: 'axis' },
+            legend: { 
+                data: series.map(s => s.name), 
+                textStyle: { color: '#94a3b8', fontSize: 10 }, 
+                bottom: '0' 
+            },
+            grid: { top: '15%', left: '3%', right: '5%', bottom: '20%', containLabel: true },
+            xAxis: { type: 'category', data: sortedYears, axisLabel: { color: '#94a3b8' } },
+            yAxis: { 
+                type: 'value', 
+                name: '万亩', 
+                axisLabel: { color: '#94a3b8' }, 
+                splitLine: { lineStyle: { color: '#1e293b' } } 
+            },
+            series: series
+        });
+    });
+
+    // 3. 核心拖拽拉伸逻辑
+    const resizer = document.getElementById('resizer');
+    const container = document.getElementById('app-container');
+    let isResizing = false;
+
+    resizer.addEventListener('mousedown', (e) => {
+        isResizing = true;
+        document.body.classList.add('resizing');
+    });
+
+    document.addEventListener('mousemove', (e) => {
+        if (!isResizing) return;
+        let newRightWidth = window.innerWidth - e.clientX;
+        if (newRightWidth < 250) newRightWidth = 250;
+        if (newRightWidth > 900) newRightWidth = 900;
+        container.style.gridTemplateColumns = `340px 1fr 8px ${newRightWidth}px`;
+        
+        heatChart.resize();
+        trendChart.resize();
+        map.invalidateSize();
+    });
+
+    document.addEventListener('mouseup', () => {
+        isResizing = false;
+        document.body.classList.remove('resizing');
+    });
+
+    window.addEventListener('resize', () => { 
+        heatChart.resize(); 
+        trendChart.resize(); 
+    });
+</script>
+</body>
+</html>
